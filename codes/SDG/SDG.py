@@ -2,6 +2,7 @@ import numpy as np
 import pyvisa
 
 class SDG() :
+    """" WAVE FORM GENEARATOR SDG"""
     def __init__(self, ip_address) :
         
         rm = pyvisa.ResourceManager ()
