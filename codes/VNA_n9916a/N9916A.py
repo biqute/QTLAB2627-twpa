@@ -5,16 +5,21 @@ from abc import abstractmethod
 
 # This is the class to control the N9916A Microwave Analyzer
 class VNA():
-    def __init__(self, ip_address) :
+    def __init__(self, ip_address, mode="NA"):
         '''
         
         '''
-        
+        mode = mode.strip().upper()
+        if mode not in {"CAT", "SA", "NA"}:
+            raise ValueError("Mode must be 'CAT', 'SA', or 'NA'")
+
         rm = pv.ResourceManager ()
         self._VNA = rm.open_resource("TCPIP0::"+ip_address+"::inst0::INSTR")
         self._VNA.write("*CLS")
-        VNA =self._VNA.query("INST:SEL 'NA'; *OPC?")
-        if VNA[0] != '1': raise Exception("Failed to select NA mode")
+        response = self._VNA.query(f"INST:SEL '{mode}'; *OPC?")
+        if response[0] != '1':
+            raise Exception(f"Failed to select {mode} mode")
+        self.mode = mode
 
 
     def get_IDN(self):
@@ -70,6 +75,10 @@ class VNA():
         self._VNA.write("INIT:IMM")
         
     def get_data(self, Sij="S21"):
+        if self.mode == "SA":
+            raise RuntimeError(
+                "S-parameter data is not available in SA mode; use get_spectrum()."
+            )
         
         self._VNA.write(f"CALC:PAR:DEF {Sij}")
         self._VNA.write("FORM ASC")
@@ -90,6 +99,28 @@ class VNA():
         self._VNA.write("INIT:CONT ON")
 
         return freqs, real, imag
+
+
+    def get_spectrum(self):
+        """Acquire the SA trace and return frequency (Hz) and trace values."""
+        if self.mode != "SA":
+            raise RuntimeError("Spectrum trace acquisition requires SA mode.")
+
+        self._VNA.write("FORM:DATA ASC")
+        self._VNA.query("INIT:IMM;*OPC?")
+
+        trace_string = self._VNA.query("TRACE:DATA?")
+        trace = np.array([float(value) for value in trace_string.split(",")])
+        if trace.size == 0:
+            raise ValueError("The FieldFox returned an empty SA trace.")
+
+        start_hz = float(self._VNA.query("FREQ:STAR?"))
+        stop_hz = float(self._VNA.query("FREQ:STOP?"))
+        if stop_hz < start_hz:
+            raise ValueError("The SA stop frequency is below the start frequency.")
+
+        frequencies = np.linspace(start_hz, stop_hz, trace.size)
+        return frequencies, trace
 
 
     def save_vna_data(self, filename, freqs, real, imag):
